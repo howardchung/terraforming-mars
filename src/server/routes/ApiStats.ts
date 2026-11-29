@@ -7,10 +7,13 @@ import {Response} from '../Response';
 import { type SQLite } from '../database/SQLite';
 import { RouteError } from './RouteError';
 
-// Collapse bot names like "Heuristic-3" or "RL-Agent_v2" to just their prefix
+const EXCLUDED_PLAYER_PREFIX = /^(Heuristic|RL-Agent|MCTS)/;
+
+export function isExcludedGame(players: ReadonlyArray<{name: string}>): boolean {
+  return players.some((p) => EXCLUDED_PLAYER_PREFIX.test(p.name));
+}
+
 function normalizePlayerName(name: string): string {
-  const bot = name.match(/^(Heuristic|RL-Agent)/);
-  if (bot) return bot[1];
   return name.replace('Samuel Wesley Musselman', 'Sam');
 }
 
@@ -24,9 +27,12 @@ export class ApiStats extends Handler {
     // Only works with sqlite for now
     const db = Database.getInstance() as SQLite;
     const res = await db.getCompletedGames();
-    const final = await Promise.all(res.map(async (r) => {
+    const dbGames = await Promise.all(res.map(async (r) => {
       const g = await db.getGame(r.game_id);
-      const players = g.players.map(p => ({
+      if (isExcludedGame(g.players)) {
+        return undefined;
+      }
+      const players = g.players.map((p) => ({
         id: p.id,
         name: normalizePlayerName(p.name),
         color: p.color,
@@ -36,12 +42,12 @@ export class ApiStats extends Handler {
         corp: p.pickedCorporationCard,
         actions: p.actionsTakenThisGame,
         cardsPlayed: p.playedCards.length,
-        cards: p.playedCards.map(c => c.name),
+        cards: p.playedCards.map((c) => c.name),
         timer: p.timer.sumElapsed,
-       }));
+      }));
       return {
         gameId: r.game_id,
-        generations: g.generation, 
+        generations: g.generation,
         createdTimeMs: g.createdTimeMs,
         durationMs: r.completed_time * 1000 - g.createdTimeMs,
         claimedMilestones: g.claimedMilestones,
@@ -49,8 +55,9 @@ export class ApiStats extends Handler {
         map: g.gameOptions.boardName,
         players,
         winner: 0,
-    };
+      };
     }));
+    const final = dbGames.filter((g): g is NonNullable<typeof g> => g !== undefined);
     // Load in person game data from google sheet
     const response = await fetch('https://googlesheet.howardzchung.workers.dev/?url=https://sheets.googleapis.com/v4/spreadsheets/1R_Iqge6XPY7GC32V-I0Nl9hjMC7AqI0pn_qM7wA8Oi8/values/Sheet1');
     const inPersonData = await response.json();
