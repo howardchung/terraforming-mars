@@ -289,7 +289,7 @@ export class ApiRl extends Handler {
       const game = Game.newInstance(
         gameId,
         [p1, p2],
-        firstPlayer,
+        firstPlayer.id,
         spectatorId,
         {...RL_TRAINING_GAME_OPTIONS},
         StrongRandom.newInstance(),

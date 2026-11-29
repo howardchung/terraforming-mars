@@ -179,7 +179,7 @@ export class RlGameEnvironment {
     this.game = Game.newInstance(
       gameId,
       [p0, p1],
-      firstPlayer,
+      firstPlayer.id,
       spectatorId,
       {...RL_TRAINING_GAME_OPTIONS},
       new SeededRandom(actualSeed),

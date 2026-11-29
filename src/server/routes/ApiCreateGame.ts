@@ -162,7 +162,7 @@ function toGameOptions(config: NewGameConfig, boardName: BoardName): GameOptions
   };
 }
 
-async function createGame(config: NewGameConfig): Promise<IGame> {
+async function createGame(config: NewGameConfig): Promise<{game: IGame, players: Array<Player>}> {
   const gameId = safeCast(generateRandomId('g'), isGameId);
   const spectatorId = safeCast(generateRandomId('s'), isSpectatorId);
   const players = toPlayers(config);
@@ -173,9 +173,9 @@ async function createGame(config: NewGameConfig): Promise<IGame> {
 
   if (gameOptions.clonedGamedId !== undefined && !gameOptions.clonedGamedId.startsWith('#')) {
     const serialized = await Database.getInstance().getGameVersion(gameOptions.clonedGamedId, 0);
-    return Cloner.clone(gameId, spectatorId, players, firstPlayerId, serialized);
+    return {game: Cloner.clone(gameId, spectatorId, players, firstPlayerId, serialized), players};
   } else {
-    return Game.newInstance(gameId, players, firstPlayerId, spectatorId, gameOptions, StrongRandom.newInstance());
+    return {game: Game.newInstance(gameId, players, firstPlayerId, spectatorId, gameOptions, StrongRandom.newInstance()), players};
   }
 }
 export class ApiCreateGame extends Handler {
@@ -198,12 +198,12 @@ export class ApiCreateGame extends Handler {
     try {
       const config = JSON.parse(body) as NewGameConfig;
       validate(config);
-      const game = await createGame(config);
+      const {game, players} = await createGame(config);
       ctx.gameLoader.add(game);
 
       const aiConfigs: Array<{playerId: (typeof players)[0]['id']; policyType: AgentPolicyType}> = [];
-      for (let i = 0; i < gameReq.players.length; i++) {
-        const reqPlayer = gameReq.players[i];
+      for (let i = 0; i < config.players.length; i++) {
+        const reqPlayer = config.players[i];
         const createdPlayer = players[i];
         let policy: AgentPolicyType | undefined;
         if (reqPlayer.aiType && reqPlayer.aiType !== 'human') {
