@@ -495,20 +495,30 @@ def train(args: argparse.Namespace) -> None:
     if os.path.exists(latest_pt) and not args.fresh:
         try:
             ckpt = torch.load(latest_pt, map_location=device, weights_only=False)
-            model.load_state_dict(ckpt["model_state_dict"])
-            if "optimizer_state_dict" in ckpt:
+            migrated = model.load_state_dict_compat(ckpt["model_state_dict"])
+            if not migrated and "optimizer_state_dict" in ckpt:
                 optimizer.load_state_dict(ckpt["optimizer_state_dict"])
             loaded_existing = True
-            print(f"[RL] Loaded existing checkpoint from {latest_pt} (episode {start_episode})")
+            if migrated:
+                print(
+                    f"[RL] Migrated checkpoint from {latest_pt} to STATE_DIM={STATE_DIM} "
+                    f"(episode {start_episode}, reset optimizer state)"
+                )
+            else:
+                print(f"[RL] Loaded existing checkpoint from {latest_pt} (episode {start_episode})")
         except Exception as e:
             print(f"[RL] Starting fresh model ({e})")
     elif os.path.exists(latest_json) and not args.fresh:
         try:
-            model.load_portable_weights(latest_json)
+            meta = model.load_portable_weights(latest_json)
             loaded_existing = True
-            print(f"[RL] Loaded portable weights from {latest_json}")
-        except Exception:
-            pass
+            old_dim = meta.get("stateDim", STATE_DIM)
+            if old_dim != STATE_DIM:
+                print(f"[RL] Migrated portable weights from {latest_json} ({old_dim} -> {STATE_DIM})")
+            else:
+                print(f"[RL] Loaded portable weights from {latest_json}")
+        except Exception as e:
+            print(f"[RL] Failed to load portable weights from {latest_json} ({e})")
 
     vec_bridge = VectorizedMarsBridge(
         num_workers=args.num_workers,

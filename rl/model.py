@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 from torch.distributions import Categorical
 
-STATE_DIM = 2417
+STATE_DIM = 2881
 HIDDEN_DIM = 256
 ACTION_DIM = 605
 
@@ -35,7 +35,7 @@ class MaskedActorCriticNet(nn.Module):
     """
     Masked Actor-Critic Neural Network for Terraforming Mars (Tharsis 2P, Base+CE+Prelude).
     Architecture matches src/server/rl/PolicyNetwork.ts bit-for-bit:
-      state (2417) -> Linear(256) -> ReLU -> Linear(256) -> ReLU -> Actor(605) & Critic(1)
+      state (2881) -> Linear(256) -> ReLU -> Linear(256) -> ReLU -> Actor(605) & Critic(1)
     """
 
     def __init__(
@@ -130,11 +130,46 @@ class MaskedActorCriticNet(nn.Module):
             print(f"[RL Warning] Failed to save portable weights to {json_path}: {e}")
             return False
 
+    def load_state_dict_compat(self, state_dict: Dict[str, torch.Tensor]) -> bool:
+        """
+        Loads a PyTorch state_dict, migrating fc1.weight by zero-padding newly
+        appended state columns if the checkpoint has an older, smaller state_dim.
+        Returns True if weight migration was performed, False if loaded directly.
+        """
+        fc1_w = state_dict.get("fc1.weight")
+        if (
+            fc1_w is not None
+            and fc1_w.ndim == 2
+            and fc1_w.shape[0] == self.hidden_dim
+            and 0 < fc1_w.shape[1] < self.state_dim
+        ):
+            old_dim = fc1_w.shape[1]
+            padded = torch.zeros(
+                (self.hidden_dim, self.state_dim),
+                dtype=fc1_w.dtype,
+                device=fc1_w.device,
+            )
+            padded[:, :old_dim] = fc1_w
+            patched = dict(state_dict)
+            patched["fc1.weight"] = padded
+            self.load_state_dict(patched)
+            return True
+        self.load_state_dict(state_dict)
+        return False
+
     def load_portable_weights(self, json_path: str) -> Dict[str, Any]:
         with open(json_path, "r", encoding="utf-8") as f:
             data = json.load(f)
+        old_state_dim = int(data.get("stateDim", self.state_dim))
+        if old_state_dim <= 0 or old_state_dim > self.state_dim:
+            raise ValueError(f"Incompatible stateDim {old_state_dim} for model state_dim {self.state_dim}")
         with torch.no_grad():
-            self.fc1.weight.copy_(_b64_f32_to_tensor(data["fc1_weight_b64"], (self.hidden_dim, self.state_dim)))
+            if old_state_dim == self.state_dim:
+                self.fc1.weight.copy_(_b64_f32_to_tensor(data["fc1_weight_b64"], (self.hidden_dim, self.state_dim)))
+            else:
+                self.fc1.weight.zero_()
+                old_w = _b64_f32_to_tensor(data["fc1_weight_b64"], (self.hidden_dim, old_state_dim))
+                self.fc1.weight[:, :old_state_dim].copy_(old_w)
             self.fc1.bias.copy_(_b64_f32_to_tensor(data["fc1_bias_b64"], (self.hidden_dim,)))
             self.fc2.weight.copy_(_b64_f32_to_tensor(data["fc2_weight_b64"], (self.hidden_dim, self.hidden_dim)))
             self.fc2.bias.copy_(_b64_f32_to_tensor(data["fc2_bias_b64"], (self.hidden_dim,)))

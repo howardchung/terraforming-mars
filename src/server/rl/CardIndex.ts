@@ -112,6 +112,35 @@ export const THARSIS_ADJACENCY: ReadonlyArray<ReadonlyArray<number>> = reference
   return neighbors;
 });
 
+/** Precomputed per-space bonus counts on Tharsis: [drawCard, plant, steel, titanium] per space (63 * 4). */
+export const THARSIS_SPACE_BONUS_COUNTS: Float32Array = (() => {
+  const out = new Float32Array(NUM_BOARD_SPACES * 4);
+  for (let i = 0; i < referenceBoard.spaces.length; i++) {
+    const base = i * 4;
+    for (const b of referenceBoard.spaces[i].bonus) {
+      if (b === SpaceBonus.DRAW_CARD) {
+        out[base] += 1;
+      } else if (b === SpaceBonus.PLANT) {
+        out[base + 1] += 1;
+      } else if (b === SpaceBonus.STEEL) {
+        out[base + 2] += 1;
+      } else if (b === SpaceBonus.TITANIUM) {
+        out[base + 3] += 1;
+      }
+    }
+  }
+  return out;
+})();
+
+/** Tags that have dedicated card discounts in Base + Corporate Era + Prelude. */
+export const RL_DISCOUNT_TAGS: ReadonlyArray<Tag> = [
+  Tag.BUILDING,
+  Tag.SPACE,
+  Tag.SCIENCE,
+  Tag.POWER,
+  Tag.EARTH,
+];
+
 /** Precomputed weighted placement bonus value per Tharsis space (normalized by / 8.0 in StateEncoder). */
 export const THARSIS_SPACE_BONUS_VALUES: Float32Array = Float32Array.from(
   referenceBoard.spaces.map((space) => {
@@ -229,13 +258,21 @@ export const NUM_GENERIC_ACTIONS = 16;
 export const ACTION_SPACE_SIZE = ACTION_OFFSET_GENERIC + NUM_GENERIC_ACTIONS; // 605
 
 /**
- * State Vector Dimension (v2):
+ * State Vector Dimension (v3 — backwards-compatible append over v2):
+ * v2 core [0 .. 2416] (2417 floats):
  * - Global game, tempo, differential & prompt features: 45
  * - Milestones & Awards features: 40 (5 * 4 + 5 * 4)
  * - Self player features: 50
  * - Opponent player features: 50
  * - Board spaces features: 630 (63 * 10: owner/tile + legal target + adjacency + bonus)
  * - Card channels: 1602 (267 * 6: inHand, selectable/staged, playable, selfTableau, oppTableau, unusedBlueActions)
- * Total = 2417
+ * v3 appended block [2417 .. 2880] (464 floats):
+ * - Global parameter bonus threshold proximity: 5
+ * - SelectCard & OrOptions prompt intent: 8
+ * - Tag-specific card discounts (5 tags x 2 players): 10
+ * - Per-space v3 board features: 441 (63 * 7: adjSelfCity, adjSelfGreenery, adjOppGreenery, emptyCard/Plant/Steel/Titanium)
+ * Total = 2881
  */
-export const STATE_DIM = 45 + 40 + 50 + 50 + (NUM_BOARD_SPACES * 10) + (NUM_TOTAL_CARDS * 6); // 2417
+export const STATE_DIM_V2 = 45 + 40 + 50 + 50 + (NUM_BOARD_SPACES * 10) + (NUM_TOTAL_CARDS * 6); // 2417
+export const STATE_DIM_V3_EXTRA = 5 + 8 + (RL_DISCOUNT_TAGS.length * 2) + (NUM_BOARD_SPACES * 7); // 464
+export const STATE_DIM = STATE_DIM_V2 + STATE_DIM_V3_EXTRA; // 2881

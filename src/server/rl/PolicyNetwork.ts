@@ -121,13 +121,33 @@ export class PolicyNetwork {
 
   public loadFromSerialized(data: SerializedModelWeights, sourceName: string = 'memory'): boolean {
     if (
-      data.stateDim !== this.stateDim ||
+      data.stateDim <= 0 ||
+      data.stateDim > this.stateDim ||
       data.hiddenDim !== this.hiddenDim ||
       data.actionDim !== this.actionDim
     ) {
       return false;
     }
-    this.fc1Weight = decodeBase64Float32(data.fc1_weight_b64);
+    const decodedFc1 = decodeBase64Float32(data.fc1_weight_b64);
+    if (data.stateDim === this.stateDim) {
+      if (decodedFc1.length !== this.hiddenDim * this.stateDim) {
+        return false;
+      }
+      this.fc1Weight = decodedFc1;
+    } else {
+      // Backwards-compatible migration (e.g. v2 2417 -> v3 2881):
+      // copy existing input columns and zero-pad newly appended v3 columns so
+      // initial policy/value outputs remain identical to the loaded checkpoint.
+      const oldS = data.stateDim;
+      if (decodedFc1.length !== this.hiddenDim * oldS) {
+        return false;
+      }
+      const migrated = new Float32Array(this.hiddenDim * this.stateDim);
+      for (let h = 0; h < this.hiddenDim; h++) {
+        migrated.set(decodedFc1.subarray(h * oldS, (h + 1) * oldS), h * this.stateDim);
+      }
+      this.fc1Weight = migrated;
+    }
     this.fc1Bias = decodeBase64Float32(data.fc1_bias_b64);
     this.fc2Weight = decodeBase64Float32(data.fc2_weight_b64);
     this.fc2Bias = decodeBase64Float32(data.fc2_bias_b64);
@@ -143,7 +163,7 @@ export class PolicyNetwork {
       winRate: data.winRate ?? 0.5,
       avgVp: data.avgVp ?? 0,
       updatedAt: data.updatedAt ?? new Date().toISOString(),
-      loadedFrom: sourceName,
+      loadedFrom: data.stateDim < this.stateDim ? `${sourceName} (migrated ${data.stateDim}->${this.stateDim})` : sourceName,
     };
     return true;
   }

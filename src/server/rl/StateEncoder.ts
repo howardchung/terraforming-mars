@@ -1,4 +1,5 @@
 import {CardResource} from '../../common/CardResource';
+import {Tag} from '../../common/cards/Tag';
 import {GlobalParameter} from '../../common/GlobalParameter';
 import {Phase} from '../../common/Phase';
 import {TileType} from '../../common/TileType';
@@ -25,10 +26,12 @@ import {
   NUM_PRELUDE_CARDS,
   NUM_PROJECT_CARDS,
   NUM_TOTAL_CARDS,
+  RL_DISCOUNT_TAGS,
   RL_TAGS,
   SPACE_ID_TO_OFFSET,
   STATE_DIM,
   THARSIS_ADJACENCY,
+  THARSIS_SPACE_BONUS_COUNTS,
   THARSIS_SPACE_BONUS_VALUES,
 } from './CardIndex';
 
@@ -79,6 +82,23 @@ function computeGlobalCardDiscount(p: IPlayer): number {
     const list = Array.isArray(cd) ? cd : [cd];
     for (const d of list) {
       if (d.tag === undefined && d.per === undefined) {
+        discount += d.amount;
+      }
+    }
+  }
+  return discount;
+}
+
+function computeTagCardDiscount(p: IPlayer, tag: Tag): number {
+  let discount = 0;
+  for (const card of p.tableau) {
+    const cd = card.cardDiscount;
+    if (cd === undefined) {
+      continue;
+    }
+    const list = Array.isArray(cd) ? cd : [cd];
+    for (const d of list) {
+      if (d.tag === tag) {
         discount += d.amount;
       }
     }
@@ -521,6 +541,123 @@ export function encodeGameState(
       vec[ch4 + idx] = 1.0 + clamp((card.resourceCount ?? 0) * 0.1, 0, 2.0);
       if (isIActionCard(card) && !opponent.actionsThisGeneration.has(card.name)) {
         vec[ch5 + idx] = -1.0;
+      }
+    }
+  }
+  offset += NUM_TOTAL_CARDS * 6;
+
+  // =========================================================================
+  // 6. v3 Appended Block (464 floats: indices 2417 .. 2880)
+  // Appended after v2 core so v2 checkpoints migrate cleanly via zero-padding.
+  // =========================================================================
+
+  // 6a. Global Parameter Bonus Threshold Proximity (5 floats)
+  const tempNextIsHeatProd = (temp === -26 || temp === -22) ? 1.0 : 0.0;
+  const tempNextIsOcean = temp === -2 ? 1.0 : 0.0;
+  const oxyNextIsTemp = oxy === 7 ? 1.0 : 0.0;
+  const tempStepsToOcean = temp < 0 ? clamp((0 - temp) / 30.0, 0, 1) : 0.0;
+  const oxyStepsToTemp = oxy < 8 ? clamp((8 - oxy) / 8.0, 0, 1) : 0.0;
+
+  vec[offset++] = tempNextIsHeatProd;
+  vec[offset++] = tempNextIsOcean;
+  vec[offset++] = oxyNextIsTemp;
+  vec[offset++] = tempStepsToOcean;
+  vec[offset++] = oxyStepsToTemp;
+
+  // 6b. SelectCard & OrOptions Prompt Intent (8 floats)
+  const cardTitle = isCardPrompt ? titleToLower(waitingFor.title) : '';
+  const cardPromptBuy = isCardPrompt && (
+    cardTitle.includes('buy') || cardTitle.includes('keep') || cardTitle.includes('research')
+  );
+  const cardPromptPlay = isCardPrompt && !cardPromptBuy && (
+    cardTitle.includes('play') || cardTitle.includes('prelude')
+  );
+  const cardPromptDiscard = isCardPrompt && !cardPromptBuy && !cardPromptPlay && (
+    cardTitle.includes('discard') || cardTitle.includes('sell')
+  );
+  const cardPromptRemoveResource = isCardPrompt && !cardPromptBuy && !cardPromptPlay && !cardPromptDiscard && (
+    cardTitle.includes('remove') || cardTitle.includes('steal')
+  );
+  const cardPromptAddResource = isCardPrompt && !cardPromptBuy && !cardPromptPlay && !cardPromptDiscard && !cardPromptRemoveResource && (
+    cardTitle.includes('add') ||
+    cardTitle.includes('resource') ||
+    cardTitle.includes('microbe') ||
+    cardTitle.includes('animal') ||
+    cardTitle.includes('floater') ||
+    cardTitle.includes('science') ||
+    cardTitle.includes('fighter')
+  );
+  const cardPromptOther = isCardPrompt &&
+    !cardPromptBuy && !cardPromptPlay && !cardPromptDiscard && !cardPromptRemoveResource && !cardPromptAddResource;
+
+  const orTitle = isOrPrompt ? titleToLower(waitingFor.title) : '';
+  const orPromptMainAction = isOrPrompt && (
+    orTitle === '' ||
+    orTitle.includes('take your first action') ||
+    orTitle.includes('take your next action') ||
+    orTitle.includes('take an action')
+  );
+  const orPromptSubChoice = isOrPrompt && !orPromptMainAction;
+
+  vec[offset++] = cardPromptBuy ? 1.0 : 0.0;
+  vec[offset++] = cardPromptPlay ? 1.0 : 0.0;
+  vec[offset++] = cardPromptDiscard ? 1.0 : 0.0;
+  vec[offset++] = cardPromptAddResource ? 1.0 : 0.0;
+  vec[offset++] = cardPromptRemoveResource ? 1.0 : 0.0;
+  vec[offset++] = cardPromptOther ? 1.0 : 0.0;
+  vec[offset++] = orPromptMainAction ? 1.0 : 0.0;
+  vec[offset++] = orPromptSubChoice ? 1.0 : 0.0;
+
+  // 6c. Tag-Specific Card Discounts (10 floats: 5 tags x 2 players)
+  for (const tag of RL_DISCOUNT_TAGS) {
+    vec[offset++] = clamp(computeTagCardDiscount(player, tag) / 6.0, 0, 2.0);
+  }
+  for (const tag of RL_DISCOUNT_TAGS) {
+    vec[offset++] = clamp(computeTagCardDiscount(opponent, tag) / 6.0, 0, 2.0);
+  }
+
+  // 6d. Board v3 Per-Space Features (63 * 7 = 441 floats)
+  // [0] adjSelfCity, [1] adjSelfGreenery, [2] adjOppGreenery,
+  // [3] emptyCardBonus, [4] emptyPlantBonus, [5] emptySteelBonus, [6] emptyTitaniumBonus
+  const b3Base = offset;
+  for (let sIdx = 0; sIdx < NUM_BOARD_SPACES; sIdx++) {
+    const neighbors = THARSIS_ADJACENCY[sIdx];
+    let adjSelfCities = 0;
+    let adjSelfGreeneries = 0;
+    let adjOppGreeneries = 0;
+    for (const neighborIdx of neighbors) {
+      const kind = tileKind[neighborIdx];
+      if (kind === 2) {
+        adjSelfCities++;
+      } else if (kind === 4) {
+        adjSelfGreeneries++;
+      } else if (kind === 5) {
+        adjOppGreeneries++;
+      }
+    }
+    const slot = b3Base + sIdx * 7;
+    if (adjSelfCities > 0) {
+      vec[slot] = clamp(adjSelfCities / 3.0, 0, 2.0);
+    }
+    if (adjSelfGreeneries > 0) {
+      vec[slot + 1] = clamp(adjSelfGreeneries / 4.0, 0, 2.0);
+    }
+    if (adjOppGreeneries > 0) {
+      vec[slot + 2] = clamp(adjOppGreeneries / 4.0, 0, 2.0);
+    }
+    if (tileKind[sIdx] === 0) {
+      const bc = sIdx * 4;
+      if (THARSIS_SPACE_BONUS_COUNTS[bc] > 0) {
+        vec[slot + 3] = clamp(THARSIS_SPACE_BONUS_COUNTS[bc] / 2.0, 0, 2.0);
+      }
+      if (THARSIS_SPACE_BONUS_COUNTS[bc + 1] > 0) {
+        vec[slot + 4] = clamp(THARSIS_SPACE_BONUS_COUNTS[bc + 1] / 2.0, 0, 2.0);
+      }
+      if (THARSIS_SPACE_BONUS_COUNTS[bc + 2] > 0) {
+        vec[slot + 5] = clamp(THARSIS_SPACE_BONUS_COUNTS[bc + 2] / 2.0, 0, 2.0);
+      }
+      if (THARSIS_SPACE_BONUS_COUNTS[bc + 3] > 0) {
+        vec[slot + 6] = clamp(THARSIS_SPACE_BONUS_COUNTS[bc + 3] / 2.0, 0, 2.0);
       }
     }
   }
