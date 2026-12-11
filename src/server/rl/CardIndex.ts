@@ -45,6 +45,7 @@ export const RL_TRAINING_GAME_OPTIONS: GameOptions = {
     starwars: false,
     underworld: false,
     deltaProject: false,
+    extras: false,
   },
 };
 
@@ -72,9 +73,15 @@ export const ALL_CANONICAL_CARDS: ReadonlyArray<CardName> = [
 ];
 
 export const CANONICAL_CARDS_BY_NAME = new Map<CardName, ICard>();
-for (const c of rlCards.getCorporationCards()) CANONICAL_CARDS_BY_NAME.set(c.name, c);
-for (const c of rlCards.getPreludeCards()) CANONICAL_CARDS_BY_NAME.set(c.name, c);
-for (const c of rlCards.getProjectCards()) CANONICAL_CARDS_BY_NAME.set(c.name, c);
+for (const c of rlCards.getCorporationCards()) {
+  CANONICAL_CARDS_BY_NAME.set(c.name, c);
+}
+for (const c of rlCards.getPreludeCards()) {
+  CANONICAL_CARDS_BY_NAME.set(c.name, c);
+}
+for (const c of rlCards.getProjectCards()) {
+  CANONICAL_CARDS_BY_NAME.set(c.name, c);
+}
 
 export const NUM_CORP_CARDS = CANONICAL_CORP_CARDS.length; // 17
 export const NUM_PRELUDE_CARDS = CANONICAL_PRELUDE_CARDS.length; // 35
